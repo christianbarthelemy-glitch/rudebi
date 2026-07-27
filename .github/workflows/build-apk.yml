@@ -1,1 +1,93 @@
+name: Construire l'APK RudeBi
 
+# Se déclenche à chaque envoi sur la branche principale, et manuellement depuis
+# l'onglet « Actions » de GitHub (bouton « Run workflow »).
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Compiler l'APK Android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Java (JDK 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Installer les dépendances Capacitor
+        run: npm install
+
+      - name: Créer le projet Android
+        # Génère le dossier android/ à partir de www/ et de la config. On ne le
+        # commite pas dans le dépôt : il est reconstruit à chaque fois, propre.
+        run: |
+          npx cap add android
+          npx cap sync android
+
+      - name: Forcer le mode paysage et le nom de l'application
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          # verrouiller l'orientation paysage sur l'activité principale
+          sed -i 's/android:name="\.MainActivity"/android:name=".MainActivity"\n            android:screenOrientation="landscape"/' "$MANIFEST"
+          echo "Manifeste modifié :"
+          grep -n "screenOrientation" "$MANIFEST" || echo "(orientation non trouvée — vérifier le manifeste)"
+
+      - name: Installer les icônes du jeu
+        # Copie les icônes préparées (toutes densités + rondes + adaptatives)
+        # dans le projet Android généré.
+        run: |
+          # retirer les icônes vectorielles par défaut de Capacitor pour éviter
+          # tout conflit de ressources avec les nôtres
+          rm -f android/app/src/main/res/drawable*/ic_launcher_foreground.xml
+          rm -f android/app/src/main/res/drawable*/ic_launcher_background.xml
+          rm -f android/app/src/main/res/values/ic_launcher_background.xml
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "android/app/src/main/res/mipmap-$d"
+            cp -f "res/mipmap-$d/ic_launcher.png"            "android/app/src/main/res/mipmap-$d/" 2>/dev/null || true
+            cp -f "res/mipmap-$d/ic_launcher_round.png"      "android/app/src/main/res/mipmap-$d/" 2>/dev/null || true
+            cp -f "res/mipmap-$d/ic_launcher_foreground.png" "android/app/src/main/res/mipmap-$d/" 2>/dev/null || true
+          done
+          # icône adaptative (Android 8+) : fond + premier plan
+          mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+          mkdir -p android/app/src/main/res/values
+          printf '%s\n' \
+            '<?xml version="1.0" encoding="utf-8"?>' \
+            '<resources>' \
+            '    <color name="ic_launcher_background">#1c436f</color>' \
+            '</resources>' \
+            > android/app/src/main/res/values/ic_launcher_background.xml
+          for name in ic_launcher ic_launcher_round; do
+            printf '%s\n' \
+              '<?xml version="1.0" encoding="utf-8"?>' \
+              '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">' \
+              '    <background android:drawable="@color/ic_launcher_background"/>' \
+              '    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>' \
+              '</adaptive-icon>' \
+              > "android/app/src/main/res/mipmap-anydpi-v26/$name.xml"
+          done
+
+      - name: Compiler l'APK de debug
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Publier l'APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: RudeBi-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
