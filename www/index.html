@@ -29,16 +29,23 @@ html,body{margin:0;height:100%;background:var(--panel);color:var(--ink);
 /* -- field -- */
 #board-wrap{flex:1 1 auto;position:relative;overflow:auto;background:#0d160f;
   display:flex;align-items:center;justify-content:center;-webkit-overflow-scrolling:touch;}
-#board{touch-action:none;display:block;box-shadow:0 0 0 1px var(--line);margin:auto;flex:0 0 auto;}
+#board{touch-action:pan-x pan-y;display:block;box-shadow:0 0 0 1px var(--line);margin:auto;flex:0 0 auto;}
 
 /* -- dock -- */
 #hint{padding:.3rem .7rem;font-size:clamp(.64rem,2.8vw,.82rem);color:var(--dim);min-height:1.5em;
   flex:0 0 auto;line-height:1.3;}
 #dock{display:flex;flex-wrap:wrap;gap:.35rem;padding:.4rem .6rem calc(.5rem + env(safe-area-inset-bottom));
   background:var(--panel);border-top:1px solid var(--line);flex:0 0 auto;}
-button.act{flex:1 1 auto;min-width:4.2rem;min-height:2.9rem;border:none;border-radius:.55rem;
+button.act{flex:1 1 auto;min-width:3.4rem;min-height:2.9rem;border:none;border-radius:.55rem;
   font-size:clamp(.72rem,3vw,.95rem);font-weight:bold;color:var(--ink);background:var(--panel2);
   padding:.2rem .5rem;cursor:pointer;transition:transform .06s;}
+/* Smartphone : boutons plus ramassés pour rendre l'écran au terrain */
+@media (max-height:520px),(max-width:520px){
+  button.act{min-height:2.4rem;min-width:2.9rem;font-size:.8rem;padding:.15rem .35rem;border-radius:.45rem;}
+  #dock{gap:.25rem;padding:.3rem .4rem calc(.35rem + env(safe-area-inset-bottom));}
+  #hint{padding:.2rem .5rem;min-height:1.1em;font-size:.72rem;}
+  #turnbar{padding:.2rem .5rem;}
+}
 button.act:active{transform:scale(.94);}
 button.act.on{background:var(--go);color:#26200a;}
 button.act.go{background:#2c7d47;}
@@ -987,8 +994,13 @@ function newGame(){
 function layout(){
   const availW=wrap.clientWidth, availH=wrap.clientHeight;
   const cw=(availW-2*8)/W, ch=(availH-2*8)/H;
-  const fit=Math.floor(Math.min(cw,ch));           // taille qui remplit l'écran
-  cell=Math.max(14,Math.round(fit*cellScale));     // réglable, minimum lisible
+  const fit=Math.floor(Math.min(cw,ch));           // taille pour tout faire tenir
+  // Sur petit écran, « tout faire tenir » donne des cases minuscules (15 colonnes).
+  // On impose alors une taille jouable au doigt et on laisse le terrain déborder :
+  // le joueur fait défiler. cellScale reste le réglage fin autour de cette base.
+  const smallScreen=Math.min(availW,availH)<520;
+  const base=smallScreen?Math.max(fit,44):fit;     // 44px mini = confort tactile
+  cell=Math.max(14,Math.round(base*cellScale));
   pad=Math.round(cell*0.42);
   cv.width=W*cell+2*pad; cv.height=H*cell+2*pad;
 }
@@ -1205,26 +1217,42 @@ function eventCell(ev){
   const x=Math.floor((sx-pad)/cell), y=Math.floor((sy-pad)/cell);
   return inBounds(x,y)?[x,y]:null;
 }
+// SOURIS (ordinateur) : clic = jouer, clic droit = fiche
 cv.addEventListener("click",ev=>{
-  if(suppressClick){suppressClick=false;return;}   // relâchement d'un appui long
+  if(fromTouch){fromTouch=false;return;}           // le tactile est géré à part
   const c=eventCell(ev); if(c)onCell(c[0],c[1]);
 });
-// clic droit (ordinateur) : fiche du pion sous le curseur
 cv.addEventListener("contextmenu",ev=>{
   ev.preventDefault();
   const c=eventCell(ev); if(!c)return;
   const p=playerAt(G,c[0],c[1]); if(p)showPlayerCard(p);
 });
-// appui long (tablette) : même chose
-let longTimer=null, suppressClick=false;
+// TACTILE : on laisse le navigateur faire défiler ; on ne « joue » que si le doigt
+// n'a pas glissé (tap net). Un appui long immobile ouvre la fiche du joueur.
+let longTimer=null, fromTouch=false, tStart=null, tMoved=false;
 cv.addEventListener("touchstart",ev=>{
-  const c=eventCell(ev); if(!c)return;
-  const p=playerAt(G,c[0],c[1]); if(!p)return;
-  longTimer=setTimeout(()=>{longTimer=null;suppressClick=true;showPlayerCard(p);},500);
+  if(ev.touches.length!==1){cancelLong();return;}
+  const t=ev.touches[0]; tStart={x:t.clientX,y:t.clientY}; tMoved=false;
+  const c=eventCell(ev); const p=c?playerAt(G,c[0],c[1]):null;
+  if(p)longTimer=setTimeout(()=>{longTimer=null;fromTouch=true;showPlayerCard(p);},500);
+},{passive:true});
+cv.addEventListener("touchmove",ev=>{
+  if(tStart){const t=ev.touches[0];
+    if(Math.abs(t.clientX-tStart.x)>10||Math.abs(t.clientY-tStart.y)>10)tMoved=true;}
+  if(tMoved)cancelLong();          // c'est un défilement, pas un tap
+},{passive:true});
+cv.addEventListener("touchend",ev=>{
+  cancelLong();
+  if(!tStart||tMoved){tStart=null;return;}          // a glissé : c'était du défilement
+  fromTouch=true;                                    // neutralise le click synthétique
+  const rect=cv.getBoundingClientRect();
+  const px=tStart.x, py=tStart.y;
+  const sx=(px-rect.left)*(cv.width/rect.width), sy=(py-rect.top)*(cv.height/rect.height);
+  const x=Math.floor((sx-pad)/cell), y=Math.floor((sy-pad)/cell);
+  tStart=null;
+  if(inBounds(x,y))onCell(x,y);
 },{passive:true});
 function cancelLong(){if(longTimer){clearTimeout(longTimer);longTimer=null;}}
-cv.addEventListener("touchmove",cancelLong,{passive:true});
-cv.addEventListener("touchend",cancelLong,{passive:true});
 function onCell(x,y){
   const g=G;
   if(["over","conversion_wait"].includes(g.phase))return;
@@ -1630,29 +1658,33 @@ function refreshDock(){
   }
   if(g.phase!=="play")return;
   const p=g.selected!=null?byId(g,g.selected):null;
+  const compact=Math.min(window.innerWidth,window.innerHeight)<520;
   if(p&&isActive(p)&&p.team===g.turn_team){
     const budget=budgetOf(p), hasBall=carrier(g)===p;
     hint.textContent=`${p.name} — ${STAT_KEYS.map(k=>k+p[k]).join(" ")}`;
-    dock.appendChild(btn("Déplacer",()=>setMode("move"),g.mode==="move"?"on":"",
-      canBeMover(p)&&Object.keys(moveTargets(g,p,budget)).length>0));
-    dock.appendChild(btn("Passe",()=>setMode("pass"),g.mode==="pass"?"on":"",
-      hasBall&&passTargets(g,p).length>0));
-    dock.appendChild(btn("Drop",()=>setMode("drop"),g.mode==="drop"?"on":"",hasBall&&canDrop(g,p)));
-    dock.appendChild(btn("Plaquer",()=>setMode("tackle"),g.mode==="tackle"?"on":"",
-      canBeMover(p)&&tackleTargets(g,p,budget).length>0));
-    dock.appendChild(btn("Forcer",()=>setMode("force"),g.mode==="force"?"on":"",
-      hasBall&&canBeMover(p)&&forceTargets(g,p,budget).length>0));
-    dock.appendChild(btn("Pousser",()=>setMode("push"),g.mode==="push"?"on":"",
-      canBeMover(p)&&pushTargets(g,p,budget).length>0));
-    dock.appendChild(btn("Coup vicieux",()=>setMode("vicious"),g.mode==="vicious"?"on":"",
-      canBeMover(p)&&viciousTargets(g,p).length>0));
+    // liste [libellé complet, libellé court, mode, condition de disponibilité]
+    const actions=[
+      ["Déplacer","Dépl.","move",canBeMover(p)&&Object.keys(moveTargets(g,p,budget)).length>0],
+      ["Passe","Passe","pass",hasBall&&passTargets(g,p).length>0],
+      ["Drop","Drop","drop",hasBall&&canDrop(g,p)],
+      ["Plaquer","Plaq.","tackle",canBeMover(p)&&tackleTargets(g,p,budget).length>0],
+      ["Forcer","Forc.","force",hasBall&&canBeMover(p)&&forceTargets(g,p,budget).length>0],
+      ["Pousser","Pouss.","push",canBeMover(p)&&pushTargets(g,p,budget).length>0],
+      ["Coup vicieux","Vice","vicious",canBeMover(p)&&viciousTargets(g,p).length>0],
+    ];
+    for(const [full,short,mode,ok] of actions){
+      // sur petit écran, on masque les actions indisponibles au lieu de les griser
+      if(compact&&!ok&&g.mode!==mode)continue;
+      dock.appendChild(btn(compact?short:full,()=>setMode(mode),g.mode===mode?"on":"",ok));
+    }
   }else{
-    hint.textContent="Touchez l'un de vos pions pour le sélectionner. Appui long (ou clic droit) = sa fiche.";
+    hint.textContent=compact?"Touchez un pion. Appui long = sa fiche.":
+      "Touchez l'un de vos pions pour le sélectionner. Appui long (ou clic droit) = sa fiche.";
   }
-  dock.appendChild(btn("↶ Annuler",restoreUndo,"",canUndo()));
-  dock.appendChild(btn("Fin du tour ▶",()=>endTurn(),"go wide"));
-  dock.appendChild(btn("📜 Journal",toggleLog));
-  dock.appendChild(btn("⚙ Réglages",openSettings));
+  if(canUndo())dock.appendChild(btn(compact?"↶":"↶ Annuler",restoreUndo,""));
+  dock.appendChild(btn(compact?"Fin ▶":"Fin du tour ▶",()=>endTurn(),compact?"go":"go wide"));
+  dock.appendChild(btn(compact?"📜":"📜 Journal",toggleLog));
+  dock.appendChild(btn(compact?"⚙":"⚙ Réglages",openSettings));
 }
 function setMode(m){G.mode=m;render();}
 function swapSetup(){
