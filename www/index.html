@@ -1005,7 +1005,7 @@ function layout(){
   cv.width=W*cell+2*pad; cv.height=H*cell+2*pad;
 }
 function setScale(v){
-  cellScale=Math.max(0.4,Math.min(1.6,v));
+  cellScale=Math.max(0.4,Math.min(3.0,v));
   localStorage.setItem("rudebi-scale",cellScale.toFixed(2));
   layout(); render();
 }
@@ -1763,7 +1763,7 @@ function openSettings(){
   const pct=Math.round(cellScale*100);
   card.innerHTML=`<h2>Réglages</h2>`+
     `<p style="text-align:left">Taille des cases</p>`+
-    `<input id="scale" type="range" min="40" max="160" step="5" value="${pct}" style="width:100%">`+
+    `<input id="scale" type="range" min="40" max="300" step="5" value="${pct}" style="width:100%">`+
     `<p id="scaleVal" class="accent">${pct} %</p>`+
     `<div class="btns" style="flex-direction:row;flex-wrap:wrap">`+
       `<button id="sMinus" style="flex:1">− plus petit</button>`+
@@ -1815,7 +1815,7 @@ function openSettings(){
   const apply=v=>{slider.value=v;val.textContent=v+" %";setScale(v/100);};
   slider.oninput=()=>apply(parseInt(slider.value,10));
   document.getElementById("sMinus").onclick=()=>apply(Math.max(40,parseInt(slider.value,10)-10));
-  document.getElementById("sPlus").onclick=()=>apply(Math.min(160,parseInt(slider.value,10)+10));
+  document.getElementById("sPlus").onclick=()=>apply(Math.min(300,parseInt(slider.value,10)+10));
   const land=document.getElementById("landBtn");
   land.onclick=()=>{forceLandscape=!forceLandscape;applyLandscape();
     land.textContent=forceLandscape?"📱 Mode paysage : activé":"📱 Forcer le mode paysage";};
@@ -1827,26 +1827,31 @@ function buildSoundControls(){
   box.innerHTML="";
   for(const [name,label] of SOUND_EVENTS){
     const rec=customSounds[name];
+    const bundled=!rec&&!!soundBuffers[name];     // son fourni avec l'application
+    const actif=rec||bundled;
     const row=document.createElement("div");
     row.style.cssText="display:flex;align-items:center;gap:.4rem;margin:.3rem 0";
     const tag=document.createElement("span");
-    tag.style.cssText="flex:1;text-align:left;font-size:.82rem;color:"+(rec?"var(--ink)":"var(--dim)");
-    tag.textContent=label+(rec?" ✓":" — synthèse");
+    tag.style.cssText="flex:1;text-align:left;font-size:.82rem;color:"+(actif?"var(--ink)":"var(--dim)");
+    tag.textContent=label+(rec?" ✓ (perso)":bundled?" ✓ (appli)":" — synthèse");
     row.appendChild(tag);
     const load=document.createElement("button");
     load.className="act"; load.style.cssText="flex:0 0 auto;min-height:2.4rem;min-width:0;padding:.2rem .6rem";
     load.textContent=rec?"Changer":"Charger";
     load.onclick=()=>loadSoundFile(name);
     row.appendChild(load);
-    if(rec){
+    if(actif){
       const test=document.createElement("button");
       test.className="act"; test.style.cssText="flex:0 0 auto;min-height:2.4rem;min-width:0;padding:.2rem .6rem";
-      test.textContent="▶"; test.onclick=()=>{ensureAudio();if(!playCustom(name)){decodeStoredSounds();setTimeout(()=>playCustom(name),200);}};
+      test.textContent="▶"; test.onclick=()=>{ensureAudio();if(!playCustom(name)){decodeStoredSounds();loadBundledSounds();setTimeout(()=>playCustom(name),200);}};
       row.appendChild(test);
+      // on ne propose de retirer que les sons PERSO (les sons de l'appli restent)
+      if(rec){
       const del=document.createElement("button");
       del.className="act"; del.style.cssText="flex:0 0 auto;min-height:2.4rem;min-width:0;padding:.2rem .6rem";
       del.textContent="✕"; del.onclick=()=>clearSound(name);
       row.appendChild(del);
+      }
     }
     box.appendChild(row);
   }
@@ -1890,6 +1895,24 @@ let soundBuffers={};                        // AudioBuffers décodés, prêts à
 function loadStoredSounds(){
   try{const raw=localStorage.getItem(SOUND_KEY);
     if(raw)customSounds=JSON.parse(raw)||{};}catch(e){customSounds={};}
+}
+// Sons FOURNIS AVEC L'APPLICATION : fichiers rangés dans sounds/ à côté du jeu
+// (kick.wav, score.wav, whistle.mp3, fall.mp3...). Présents dans l'APK, ils sont
+// chargés au démarrage. En simple page web sans ces fichiers, on ignore l'échec
+// et on garde la synthèse. Un son chargé à la main par l'utilisateur reste
+// prioritaire (customSounds), ces sons-ci ne comblent que les cases vides.
+const BUNDLED_EXT={kick:"wav",score:"wav",whistle:"mp3",fall:"mp3"};
+function loadBundledSounds(){
+  const ac=ensureAudio(); if(!ac)return;
+  for(const [name] of SOUND_EVENTS){
+    if(soundBuffers[name]||customSounds[name])continue;   // déjà pourvu
+    const ext=BUNDLED_EXT[name]||"mp3";
+    fetch("sounds/"+name+"."+ext)
+      .then(r=>r.ok?r.arrayBuffer():Promise.reject())
+      .then(buf=>ac.decodeAudioData(buf))
+      .then(decoded=>{if(!soundBuffers[name])soundBuffers[name]=decoded;})
+      .catch(()=>{/* pas de fichier embarqué : on garde la synthèse */});
+  }
 }
 function persistSounds(){
   try{localStorage.setItem(SOUND_KEY,JSON.stringify(customSounds));return true;}
@@ -2181,7 +2204,10 @@ function openHistory(){
 
 
 // ---------- démarrage ----------
-window.addEventListener("load",()=>{loadStoredSounds();layout();newGame();if(forceLandscape)applyLandscape();});
+window.addEventListener("load",()=>{loadStoredSounds();layout();newGame();if(forceLandscape)applyLandscape();
+  // charger les sons de l'application dès la première interaction (contrainte navigateur)
+  const kick=()=>{ensureAudio();loadBundledSounds();decodeStoredSounds();document.removeEventListener("pointerdown",kick);};
+  document.addEventListener("pointerdown",kick,{once:false});});
 </script>
 </body>
 </html>

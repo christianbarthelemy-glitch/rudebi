@@ -6,6 +6,9 @@ compilée automatiquement par GitHub — **sans rien installer sur ton ordinateu
 ## Ce qu'il contient
 
 - `www/index.html` — le jeu complet (c'est ton `rudebi.html`).
+- `www/sounds/` — les bruitages fournis avec l'application (kick, score, sifflet,
+  chute). Présents dans l'APK dès l'installation, ils sont joués automatiquement ;
+  personne n'a besoin de les charger à la main.
 - `capacitor.config.json` — la configuration de l'application (nom, identifiant).
 - `res/` — les icônes du jeu, à toutes les tailles.
 - `.github/workflows/build-apk.yml` — la recette qui compile l'APK.
